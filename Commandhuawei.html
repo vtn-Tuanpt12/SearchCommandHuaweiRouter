@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Huawei Router Command Finder</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+  <style>
+    .tag { @apply inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200; }
+    .btn { @apply inline-flex items-center gap-2 rounded-2xl px-3 py-2 text-sm font-medium shadow-sm border; }
+    .btn-primary { @apply bg-green-600 text-white border-green-600 hover:bg-green-700; }
+    .btn-ghost { @apply bg-white text-slate-700 border-slate-200 hover:bg-slate-50; }
+    .card { @apply rounded-2xl border border-slate-200 shadow-sm bg-white; }
+    .input { @apply w-full rounded-xl border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-green-500; }
+    pre { max-height: 420px; overflow: auto; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+  <div class="max-w-6xl mx-auto p-4 md:p-8">
+    <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
+      <div>
+        <h1 class="text-2xl md:text-3xl font-bold">📡 Huawei Router Command Finder</h1>
+        <p class="text-slate-600">Tra cứu nhanh lệnh cấu hình / show trên router Huawei. Dữ liệu lưu <span class="font-semibold">LocalStorage</span>.</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button id="btnAdd" class="btn btn-primary">➕ Thêm lệnh</button>
+        <button id="btnExport" class="btn btn-ghost">⬇️ Xuất JSON</button>
+        <label class="btn btn-ghost cursor-pointer">
+          ⬆️ Nhập JSON
+          <input id="fileImport" type="file" accept="application/json" class="hidden" />
+        </label>
+        <button id="btnReset" class="btn btn-ghost">🔄 Reset mẫu</button>
+      </div>
+    </header>
+
+    <!-- Search + Filter -->
+    <section class="mb-6 card p-4">
+      <div class="grid md:grid-cols-3 gap-4 items-start">
+        <div class="md:col-span-2">
+          <label class="text-sm font-medium">Tìm kiếm</label>
+          <input id="searchInput" class="input" placeholder="Nhập từ khoá lệnh hoặc mô tả..." />
+        </div>
+        <div>
+          <label class="text-sm font-medium">Sắp xếp</label>
+          <select id="sortSelect" class="input">
+            <option value="title-asc">Tên lệnh (A→Z)</option>
+            <option value="title-desc">Tên lệnh (Z→A)</option>
+            <option value="created-desc">Mới nhất</option>
+            <option value="created-asc">Cũ nhất</option>
+          </select>
+        </div>
+      </div>
+      <div class="mt-4">
+        <div class="flex flex-wrap gap-2" id="tagContainer"></div>
+      </div>
+    </section>
+
+    <div class="flex items-center justify-between mb-3">
+      <p id="resultCount" class="text-sm text-slate-600"></p>
+      <button id="btnClearFilters" class="text-sm text-green-600 hover:underline">Xoá bộ lọc</button>
+    </div>
+
+    <section id="list" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"></section>
+  </div>
+
+  <!-- Modal -->
+  <dialog id="modal" class="rounded-2xl w-11/12 max-w-3xl border border-slate-200 shadow-xl">
+    <form method="dialog" class="p-0">
+      <div class="p-4 border-b flex items-center justify-between">
+        <h2 id="modalTitle" class="text-lg font-semibold">Thêm lệnh</h2>
+        <button id="modalClose" class="btn btn-ghost">✖</button>
+      </div>
+      <div class="p-4 grid gap-3">
+        <div>
+          <label class="text-sm font-medium">Tên lệnh</label>
+          <input id="fTitle" class="input" required />
+        </div>
+        <div>
+          <label class="text-sm font-medium">Mô tả</label>
+          <input id="fDesc" class="input" />
+        </div>
+        <div>
+          <label class="text-sm font-medium">Tags (phân tách bằng dấu phẩy)</label>
+          <input id="fTags" class="input" placeholder="ospf, bgp, interface" />
+        </div>
+        <div>
+          <label class="text-sm font-medium">Cú pháp / ví dụ</label>
+          <textarea id="fCode" class="input !h-56 font-mono" required></textarea>
+        </div>
+      </div>
+      <div class="p-4 border-t flex items-center justify-end gap-2">
+        <button id="btnDelete" class="btn btn-ghost hidden">🗑️ Xoá</button>
+        <button class="btn btn-ghost">Huỷ</button>
+        <button id="btnSave" class="btn btn-primary" value="default">Lưu</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    const STORAGE_KEY = 'huaweiCmds_v1';
+    const byId = (id) => document.getElementById(id);
+    const uid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+    function saveToStorage(data){ localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
+    function loadFromStorage(){ try{ return JSON.parse(localStorage.getItem(STORAGE_KEY)) || null }catch(e){ return null } }
+    function normalizeTags(input){ return input.split(',').map(t=>t.trim().toLowerCase()).filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i); }
+
+    // Mẫu dữ liệu lệnh Huawei
+    const seedCmds = [
+      { id: uid(), title: 'display current-configuration', desc: 'Hiển thị toàn bộ cấu hình hiện tại của router.', tags:['show','config'], created: Date.now()-86400000*10, code:`<Huawei> display current-configuration`},
+      { id: uid(), title: 'system-view', desc: 'Vào chế độ cấu hình toàn cục.', tags:['config','mode'], created: Date.now()-86400000*9, code:`<Huawei> system-view`},
+      { id: uid(), title: 'interface GigabitEthernet', desc: 'Vào cấu hình interface cụ thể.', tags:['interface','config'], created: Date.now()-86400000*8, code:`[Huawei] interface GigabitEthernet 0/0/1`},
+      { id: uid(), title: 'ospf 1 router-id', desc: 'Tạo tiến trình OSPF với router-id.', tags:['ospf','routing'], created: Date.now()-86400000*7, code:`[Huawei] ospf 1\n[Huawei-ospf-1] router-id 1.1.1.1`},
+      { id: uid(), title: 'bgp 65000', desc: 'Tạo tiến trình BGP với AS number.', tags:['bgp','routing'], created: Date.now()-86400000*6, code:`[Huawei] bgp 65000`}
+    ];
+
+    let cmds = loadFromStorage() || seedCmds; saveToStorage(cmds);
+    let filter = { q:'', tags:new Set(), sort:'title-asc' };
+    let editId = null;
+
+    function render(){
+      const allTags = Array.from(new Set(cmds.flatMap(s=>s.tags))).sort();
+      const tagContainer = byId('tagContainer');
+      tagContainer.innerHTML='';
+      allTags.forEach(t=>{
+        const active = filter.tags.has(t);
+        const btn=document.createElement('button');
+        btn.className=`tag ${active?'ring-2 ring-green-500':''}`;
+        btn.textContent=t; btn.onclick=()=>toggleTag(t);
+        tagContainer.appendChild(btn);
+      });
+
+      const query = filter.q.trim().toLowerCase();
+      let data = cmds.filter(s=>{
+        const inTags = filter.tags.size ? s.tags.some(t=>filter.tags.has(t)) : true;
+        if(!inTags) return false;
+        if(!query) return true;
+        return (s.title.toLowerCase().includes(query) || (s.desc||'').toLowerCase().includes(query) || s.code.toLowerCase().includes(query));
+      });
+
+      switch(filter.sort){
+        case 'title-asc': data.sort((a,b)=>a.title.localeCompare(b.title)); break;
+        case 'title-desc': data.sort((a,b)=>b.title.localeCompare(a.title)); break;
+        case 'created-desc': data.sort((a,b)=>b.created-a.created); break;
+        case 'created-asc': data.sort((a,b)=>a.created-b.created); break;
+      }
+
+      byId('resultCount').textContent=`${data.length} lệnh`;
+
+      const list=byId('list'); list.innerHTML='';
+      if(!data.length){ list.innerHTML='<div class="col-span-full text-center text-slate-500">Không có kết quả.</div>'; return; }
+
+      data.forEach(s=>{
+        const card=document.createElement('article');
+        card.className='card p-4 flex flex-col gap-3';
+        card.innerHTML=`
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h3 class="font-semibold text-lg">${escapeHtml(s.title)}</h3>
+              <p class="text-sm text-slate-600">${escapeHtml(s.desc||'')}</p>
+            </div>
+            <div class="flex gap-2 shrink-0">
+              <button class="btn btn-ghost" data-action="edit">✏️</button>
+              <button class="btn btn-ghost" data-action="copy">📋</button>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">${s.tags.map(t=>`<span class='tag'>${escapeHtml(t)}</span>`).join('')}</div>
+          <pre><code>${escapeHtml(s.code)}</code></pre>`;
+        card.querySelector('[data-action="copy"]').onclick=()=>doCopy(s.code);
+        card.querySelector('[data-action="edit"]').onclick=()=>openEditModal(s.id);
+        list.appendChild(card);
+      });
+      document.querySelectorAll('pre code').forEach(el=>hljs.highlightElement(el));
+    }
+
+    function escapeHtml(str){ return String(str).replace(/[&<>\"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;','\'':'&#39;'}[s])); }
+    function doCopy(text){ navigator.clipboard.writeText(text).then(()=>toast('Đã sao chép'),()=>alert('Lỗi copy')); }
+    function toast(msg){ const el=document.createElement('div'); el.textContent=msg; el.className='fixed bottom-4 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-4 py-2 rounded-xl shadow-lg'; document.body.appendChild(el); setTimeout(()=>el.remove(),1800); }
+    function toggleTag(t){ if(filter.tags.has(t)) filter.tags.delete(t); else filter.tags.add(t); render(); }
+
+    byId('searchInput').addEventListener('input',e=>{filter.q=e.target.value;render();});
+    byId('sortSelect').addEventListener('change',e=>{filter.sort=e.target.value;render();});
+    byId('btnClearFilters').onclick=()=>{filter={q:'',tags:new Set(),sort:'title-asc'};byId('searchInput').value='';byId('sortSelect').value='title-asc';render();};
+
+    const modal=byId('modal'); const fTitle=byId('fTitle'); const fDesc=byId('fDesc'); const fTags=byId('fTags'); const fCode=byId('fCode'); const btnDelete=byId('btnDelete');
+    function openAddModal(){ editId=null; byId('modalTitle').textContent='Thêm lệnh'; fTitle.value='';fDesc.value='';fTags.value='';fCode.value='';btnDelete.classList.add('hidden'); modal.showModal(); }
+    function openEditModal(id){ const s=cmds.find(x=>x.id===id); if(!s) return; editId=id; byId('modalTitle').textContent='Sửa lệnh'; fTitle.value=s.title;fDesc.value=s.desc||'';fTags.value=s.tags.join(', ');fCode.value=s.code;btnDelete.classList.remove('hidden'); modal.showModal(); }
+
+    byId('btnAdd').onclick=openAddModal; byId('modalClose').onclick=()=>modal.close();
+    byId('btnSave').onclick=e=>{ e.preventDefault(); const obj={ id:editId||uid(), title:fTitle.value.trim()||'Untitled', desc:fDesc.value.trim(), tags:normalizeTags(fTags.value), code:fCode.value, created:editId?(cmds.find(s=>s.id===editId)?.created||Date.now()):Date.now() }; if(editId){cmds=cmds.map(s=>s.id===editId?obj:s);}else{cmds=[obj,...cmds];} saveToStorage(cmds); modal.close(); render(); };
+    btnDelete.onclick=e=>{ e.preventDefault(); if(!editId) return; if(confirm('Xoá lệnh này?')){ cmds=cmds.filter(s=>s.id!==editId); saveToStorage(cmds); modal.close(); render(); } };
+
+    byId('btnExport').onclick=()=>{ const blob=new Blob([JSON.stringify(cmds,null,2)],{type:'application/json'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='huawei-commands.json'; a.click(); URL.revokeObjectURL(url); };
+    byId('fileImport').addEventListener('change',async e=>{ const file=e.target.files[0]; if(!file) return; const text=await file.text(); try{ const data=JSON.parse(text); if(!Array.isArray(data)) throw new Error('JSON không hợp lệ'); data.forEach(x=>{x.id=x.id||uid();x.created=x.created||Date.now();x.tags=Array.isArray(x.tags)?x.tags:[]}); cmds=data; saveToStorage(cmds); render(); toast('Đã import JSON'); }catch(err){ alert('Lỗi import: '+err.message); } e.target.value=''; });
+    byId('btnReset').onclick=()=>{ if(confirm('Khôi phục bộ mẫu?')){ cmds=seedCmds.map(s=>({...s,id:uid(),created:Date.now()})); saveToStorage(cmds); render(); } };
+
+    render();
+  </script>
+</body>
+</html>
